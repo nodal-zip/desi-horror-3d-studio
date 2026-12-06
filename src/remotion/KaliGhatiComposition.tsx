@@ -8,22 +8,20 @@ export interface KaliGhatiProps {
   audioUrl?: string | null;
   speechEnvelope?: number[];
   showEndCard?: boolean;
-  onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
+  onEngineReady?: (engine: ReturnType<typeof createKaliGhatiEngine> | null) => void;
 }
 
 /**
- * Pure, Zero-Clutter Cinematic Composition:
- * - NO corner watermark badge
- * - NO intrusive opening text banner
- * - Smooth 120ms cinema cut dip between major location switches
- * - Optional clean Devanagari Part 2 end card ONLY at the final CTA beat
+ * Pure, Zero-Clutter Horror Composition:
+ * - Zero watermarks, zero intrusive text
+ * - Zero-GPU-cost cinematic horror vignette + lightning screen flash + smooth cut dips
  */
 export const KaliGhatiComposition: React.FC<KaliGhatiProps> = ({
   timeline = DEFAULT_TIMELINE,
   audioUrl = null,
   speechEnvelope = [],
   showEndCard = true,
-  onCanvasReady,
+  onEngineReady,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
@@ -38,9 +36,9 @@ export const KaliGhatiComposition: React.FC<KaliGhatiProps> = ({
     const engine = createKaliGhatiEngine(mountRef.current, width, height, activeTimeline);
     engineRef.current = engine;
     engine.renderFrame(t);
-    if (onCanvasReady) onCanvasReady(engine.getCanvas());
+    if (onEngineReady) onEngineReady(engine);
     return () => {
-      if (onCanvasReady) onCanvasReady(null);
+      if (onEngineReady) onEngineReady(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -63,38 +61,52 @@ export const KaliGhatiComposition: React.FC<KaliGhatiProps> = ({
     engine.renderFrame(t, ampOverride);
   }, [frame, t, speechEnvelope, activeTimeline]);
 
-  // Subtle 140ms cinematic cut dip ONLY on major location transitions
-  const majorCuts = ['04_gate_arrival', '06_walk_to_gate', '09_gate_creak_open', '13_chantu_sprint_yard', '16_outro_part2'];
+  // Smooth 140ms cinematic cut dip on major location changes
   let cutDip = 0;
-  for (const b of activeTimeline.beats) {
-    if (majorCuts.includes(b.id)) {
+  let flashOpacity = 0;
+  for (const b of activeTimeline.beats as any[]) {
+    if (b.cutDip) {
       const dist = Math.abs(t - b.start);
-      if (dist < 0.14) {
-        cutDip = Math.max(cutDip, (1 - dist / 0.14) * 0.72);
-      }
+      if (dist < 0.14) cutDip = Math.max(cutDip, (1 - dist / 0.14) * 0.78);
+    }
+    if (typeof b.lightningAt === 'number' && t >= b.start && t < b.end) {
+      const p = (t - b.start) / Math.max(0.001, b.end - b.start);
+      const dt = p - b.lightningAt;
+      if (dt >= 0 && dt < 0.015) flashOpacity = 0.28;
+      else if (dt >= 0.025 && dt < 0.042) flashOpacity = 0.18;
     }
   }
 
   const openingFade = t < 0.6 ? 1 - t / 0.6 : 0;
 
-  // Optional clean Part 2 CTA card strictly during final 5s outro
-  const outroBeat = activeTimeline.beats[activeTimeline.beats.length - 1];
+  const outroBeat: any = activeTimeline.beats[activeTimeline.beats.length - 1];
   let outroOpacity = 0;
   if (showEndCard && outroBeat?.showOutroCard) {
     const [s] = outroBeat.showOutroCard;
-    if (t >= s) {
-      outroOpacity = Math.min(1, (t - s) / 0.9);
-    }
+    if (t >= s) outroOpacity = Math.min(1, (t - s) / 0.9);
   }
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#162d2f', overflow: 'hidden' }}>
+    <AbsoluteFill style={{ backgroundColor: '#091518', overflow: 'hidden' }}>
       {audioUrl ? <Audio src={audioUrl} /> : null}
 
-      {/* Pure 16:9 Three.js Cinematic Stage */}
+      {/* Pure 16:9 Three.js Stage */}
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
-      {/* Clean Minimal End Card strictly on Final CTA Beat */}
+      {/* Zero-GPU-Cost Cinematic Horror Vignette */}
+      <AbsoluteFill
+        style={{
+          pointerEvents: 'none',
+          background: 'radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 54%, rgba(3,8,10,0.68) 100%)',
+        }}
+      />
+
+      {/* Thunder Lightning Screen Flash */}
+      {flashOpacity > 0 ? (
+        <AbsoluteFill style={{ backgroundColor: '#d9f0ff', opacity: flashOpacity, pointerEvents: 'none' }} />
+      ) : null}
+
+      {/* Optional Clean End CTA Card */}
       {outroOpacity > 0.01 ? (
         <AbsoluteFill
           style={{
@@ -103,7 +115,7 @@ export const KaliGhatiComposition: React.FC<KaliGhatiProps> = ({
             justifyContent: 'center',
             textAlign: 'center',
             padding: 48,
-            background: 'radial-gradient(circle at 50% 45%, rgba(16, 32, 34, 0.45), rgba(6, 14, 16, 0.92))',
+            background: 'radial-gradient(circle at 50% 45%, rgba(12, 26, 30, 0.45), rgba(4, 10, 12, 0.94))',
             pointerEvents: 'none',
           }}
         >
@@ -151,11 +163,11 @@ export const KaliGhatiComposition: React.FC<KaliGhatiProps> = ({
         </AbsoluteFill>
       ) : null}
 
-      {/* Subtle transition & opening dip */}
+      {/* Smooth Opening & Cut Dip */}
       {Math.max(openingFade, cutDip) > 0.01 ? (
         <AbsoluteFill
           style={{
-            backgroundColor: '#050c0d',
+            backgroundColor: '#04090b',
             opacity: Math.max(openingFade, cutDip),
             pointerEvents: 'none',
           }}
