@@ -1,20 +1,31 @@
 {
   "name": "desi-horror-3d-studio",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 4173",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "render:contact": "node scripts/render_video.mjs --mode=contact",
-    "render:full": "node scripts/render_video.mjs --mode=full"
+    "studio": "remotion studio src/remotion/index.ts",
+    "render:preview": "remotion render src/remotion/index.ts KaliGhatiPreview out/preview_30s.mp4 --gl=angle --concurrency=4",
+    "render:ep1": "remotion render src/remotion/index.ts KaliGhatiEp1 out/Episode1_Kali_Ghati_Haveli.mp4 --gl=angle --concurrency=4",
+    "render:ep1:1080": "remotion render src/remotion/index.ts KaliGhatiEp1FullHD out/Episode1_Kali_Ghati_Haveli_1080p.mp4 --gl=angle --concurrency=4"
   },
   "dependencies": {
+    "@remotion/player": "4.0.220",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.220",
     "three": "0.169.0"
   },
   "devDependencies": {
-    "puppeteer": "^23.6.0",
-    "vite": "^5.4.8"
+    "@remotion/cli": "4.0.220",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@types/three": "0.169.0",
+    "@vitejs/plugin-react": "4.3.2",
+    "typescript": "5.6.3",
+    "vite": "5.4.8"
   }
 }
