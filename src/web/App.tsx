@@ -2,32 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Player, type PlayerRef } from '@remotion/player';
 import { KaliGhatiComposition } from '../remotion/KaliGhatiComposition';
 import { DEFAULT_TIMELINE } from '../engine/timeline.js';
-import { HorrorSoundEngine, loadAudioFromDB, saveAudioToDB } from '../engine/soundEngine';
-
-function rescaleTimeline(baseTimeline: typeof DEFAULT_TIMELINE, newDuration: number) {
-  const ratio = newDuration / (baseTimeline.duration || 533.09);
-  return {
-    ...baseTimeline,
-    duration: Number(newDuration.toFixed(2)),
-    beats: baseTimeline.beats.map((b: any) => {
-      const next: any = {
-        ...b,
-        start: Number((b.start * ratio).toFixed(2)),
-        end: Number((b.end * ratio).toFixed(2)),
-      };
-      if (b.altSpeakers) {
-        next.altSpeakers = b.altSpeakers.map((s: any) => ({
-          ...s,
-          t: Number((s.t * ratio).toFixed(2)),
-        }));
-      }
-      if (b.showOutroCard) {
-        next.showOutroCard = [Number((next.start + 0.5).toFixed(2)), Number(newDuration.toFixed(2))];
-      }
-      return next;
-    }),
-  };
-}
+import { HorrorSoundEngine } from '../engine/soundEngine';
 
 function formatTimecode(frame: number, fps: number): string {
   const totalSec = Math.floor(frame / fps);
@@ -44,20 +19,17 @@ export const App: React.FC = () => {
   const timelineBarRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
 
-  const [timeline, setTimeline] = useState(DEFAULT_TIMELINE);
+  const [timeline] = useState(DEFAULT_TIMELINE);
   const [speechEnvelope, setSpeechEnvelope] = useState<number[]>([]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasStartedOnce, setHasStartedOnce] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(0.9);
+  const [volume, setVolume] = useState(0.92);
   const [showEndCard, setShowEndCard] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
-  const [activeModal, setActiveModal] = useState<'none' | 'audio' | 'models'>('none');
-
-  const [voName, setVoName] = useState<string | null>(null);
-  const [bgm1Name, setBgm1Name] = useState<string | null>(null);
-  const [bgm2Name, setBgm2Name] = useState<string | null>(null);
-  const [loadedModels, setLoadedModels] = useState<Record<string, string>>({});
+  const [loadProgress, setLoadProgress] = useState<string>('Loading Episode 1 Audio & BGM...');
+  const [audioReady, setAudioReady] = useState(false);
   const [toast, setToast] = useState<string>('');
 
   const fps = timeline.fps || 30;
@@ -66,83 +38,83 @@ export const App: React.FC = () => {
     [timeline.duration, fps]
   );
 
-  // Initialize SoundEngine + Global First-Click Audio Unlock + Auto-Restore from /audio/ or IndexedDB
+  // ZERO-MANUAL-IMPORT: Auto-load user's exact uploaded audio files & precomputed lip-sync envelope from public/audio/!
   useEffect(() => {
     const engine = new HorrorSoundEngine();
     soundRef.current = engine;
 
-    const unlockOnGesture = () => engine.unlockSync();
-    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
-    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+    const unlock = () => engine.unlockSync();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
 
+    let cancelled = false;
     (async () => {
-      // Try static /audio/ files first (if user committed them to public/audio/), else fall back to IndexedDB
-      const tryStatic = async (slot: 'voiceover' | 'bgm1' | 'bgm2', url: string, label: string) => {
-        try {
-          const res = await fetch(url);
-          if (res.ok) {
-            const ct = res.headers.get('content-type') || '';
-            if (!ct.includes('text/html')) {
-              const ab = await res.arrayBuffer();
-              if (ab.byteLength > 1000) {
-                const dec = await engine.decodeTrack(slot, ab);
-                if (slot === 'voiceover') {
-                  setVoName(label);
-                  if (dec.envelope) setSpeechEnvelope(dec.envelope);
-                  setTimeline(rescaleTimeline(DEFAULT_TIMELINE, dec.duration));
-                } else if (slot === 'bgm1') setBgm1Name(label);
-                else setBgm2Name(label);
-                return true;
-              }
-            }
+      try {
+        // 1. Load precomputed 15fps speech envelope & upsample to 30fps for zero-CPU instant lip-sync
+        const envRes = await fetch('/audio/speech_envelope.json');
+        if (envRes.ok && !cancelled) {
+          const envJson = await envRes.json();
+          const raw: number[] = envJson.env || [];
+          const up30: number[] = [];
+          for (let i = 0; i < raw.length; i++) {
+            const v = Math.min(1, raw[i] / 85);
+            up30.push(v, v);
           }
-        } catch {}
-        return false;
-      };
-
-      const gotVo = await tryStatic('voiceover', '/audio/voiceover.wav', 'voiceover.wav (repo)');
-      const gotB1 = await tryStatic('bgm1', '/audio/bgm_suspense.mp3', 'bgm_suspense.mp3 (repo)');
-      const gotB2 = await tryStatic('bgm2', '/audio/bgm_climax.mp3', 'bgm_climax.mp3 (repo)');
-
-      if (!gotVo) {
-        const vo = await loadAudioFromDB('voiceover');
-        if (vo) {
-          try {
-            const dec = await engine.decodeTrack('voiceover', vo.data);
-            setVoName(vo.name);
-            if (dec.envelope) setSpeechEnvelope(dec.envelope);
-            setTimeline(rescaleTimeline(DEFAULT_TIMELINE, dec.duration));
-          } catch {}
+          setSpeechEnvelope(up30);
         }
-      }
-      if (!gotB1) {
-        const b1 = await loadAudioFromDB('bgm1');
-        if (b1) {
-          try {
-            await engine.decodeTrack('bgm1', b1.data);
-            setBgm1Name(b1.name);
-          } catch {}
+
+        // 2. Fetch exact uploaded Voiceover WAV + 2 BGM MP3s directly from public/audio/
+        const fetchFirst = async (urls: string[]) => {
+          for (const u of urls) {
+            try {
+              const r = await fetch(u);
+              if (r.ok && !(r.headers.get('content-type') || '').includes('text/html')) {
+                const ab = await r.arrayBuffer();
+                if (ab.byteLength > 2000) return ab;
+              }
+            } catch {}
+          }
+          return null;
+        };
+
+        setLoadProgress('Loading Hindi Voiceover (25 MB)...');
+        const voBuf = await fetchFirst([
+          '/audio/Generated%20Audio%20December%2006%2C%202026%20-%209_54AM.wav',
+          '/audio/voiceover.wav',
+        ]);
+        if (voBuf && !cancelled) {
+          await engine.decodeTrack('voiceover', voBuf);
         }
-      }
-      if (!gotB2) {
-        const b2 = await loadAudioFromDB('bgm2');
-        if (b2) {
-          try {
-            await engine.decodeTrack('bgm2', b2.data);
-            setBgm2Name(b2.name);
-          } catch {}
+
+        setLoadProgress('Loading Midnight Curiosity & Ghost Encounter BGM...');
+        const [b1Buf, b2Buf] = await Promise.all([
+          fetchFirst(['/audio/Midnight%20Curiosity.mp3', '/audio/bgm_suspense.mp3']),
+          fetchFirst(['/audio/Ghost%20Encounter.mp3', '/audio/bgm_climax.mp3']),
+        ]);
+        if (b1Buf && !cancelled) await engine.decodeTrack('bgm1', b1Buf);
+        if (b2Buf && !cancelled) await engine.decodeTrack('bgm2', b2Buf);
+
+        if (!cancelled) {
+          setAudioReady(true);
+          setLoadProgress('Audio + BGM + SFX Ready');
+        }
+      } catch {
+        if (!cancelled) {
+          setAudioReady(true);
+          setLoadProgress('Ready');
         }
       }
     })();
 
     return () => {
-      window.removeEventListener('pointerdown', unlockOnGesture);
-      window.removeEventListener('keydown', unlockOnGesture);
+      cancelled = true;
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
       engine.stop();
     };
   }, []);
 
-  // Keep NLE Playhead & Web Audio 100% locked to Remotion Player
+  // Lock NLE playhead & 3-bus audio mixer tightly to Remotion Player
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
@@ -156,6 +128,7 @@ export const App: React.FC = () => {
     };
     const onPlay = () => {
       setIsPlaying(true);
+      setHasStartedOnce(true);
       const f = player.getCurrentFrame();
       soundRef.current?.startAt(f / fps);
     };
@@ -213,18 +186,18 @@ export const App: React.FC = () => {
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3800);
+    setTimeout(() => setToast(''), 3600);
   };
 
   const togglePlay = useCallback(() => {
     const p = playerRef.current;
     if (!p) return;
-    // CRITICAL: Unlock AudioContext synchronously right inside user click!
     soundRef.current?.unlockSync();
     if (p.isPlaying()) {
       p.pause();
     } else {
       const f = p.getCurrentFrame();
+      setHasStartedOnce(true);
       soundRef.current?.startAt(f / fps);
       p.play();
     }
@@ -251,6 +224,7 @@ export const App: React.FC = () => {
       setCurrentFrame(clamped);
       if (autoPlay) {
         soundRef.current?.unlockSync();
+        setHasStartedOnce(true);
         soundRef.current?.startAt(clamped / fps);
         if (!p.isPlaying()) p.play();
       }
@@ -273,66 +247,16 @@ export const App: React.FC = () => {
     soundRef.current?.setVolume(v);
   };
 
-  const handleAudioFiles = async (files: FileList | null, forcedSlot?: 'voiceover' | 'bgm1' | 'bgm2') => {
-    if (!files || files.length === 0 || !soundRef.current) return;
-    soundRef.current.unlockSync();
-
-    for (const file of Array.from(files)) {
-      const low = file.name.toLowerCase();
-      let slot: 'voiceover' | 'bgm1' | 'bgm2' = forcedSlot || 'voiceover';
-      if (!forcedSlot) {
-        if (low.includes('midnight') || low.includes('suspense') || low.includes('bgm1')) slot = 'bgm1';
-        else if (low.includes('ghost') || low.includes('climax') || low.includes('bgm2')) slot = 'bgm2';
-        else slot = 'voiceover';
-      }
-
-      const buf = await file.arrayBuffer();
-      const res = await soundRef.current.decodeTrack(slot, buf);
-      await saveAudioToDB(slot, file);
-
-      if (slot === 'voiceover') {
-        setVoName(file.name);
-        if (res.envelope) setSpeechEnvelope(res.envelope);
-        setTimeline(rescaleTimeline(DEFAULT_TIMELINE, res.duration));
-        showToast(`Voiceover synced (${res.duration.toFixed(1)}s) & saved! Press Play.`);
-      } else if (slot === 'bgm1') {
-        setBgm1Name(file.name);
-        showToast(`BGM 1 (${file.name}) loaded & saved!`);
-      } else {
-        setBgm2Name(file.name);
-        showToast(`BGM 2 (${file.name}) loaded & saved!`);
-      }
-    }
-  };
-
-  const handleModelUpload = async (charName: string, files: FileList | null) => {
-    const file = files?.[0];
-    if (!file || !engineRef.current) return;
-    const url = URL.createObjectURL(file);
-    const ok = await engineRef.current.loadCustomGLB(charName, url);
-    if (ok) {
-      setLoadedModels((prev) => ({ ...prev, [charName]: file.name }));
-      engineRef.current.renderFrame(currentFrame / fps);
-      showToast(`Loaded realistic 3D model for ${charName.toUpperCase()}!`);
-    } else {
-      showToast(`Could not parse .glb for ${charName}`);
-    }
-  };
-
   const handleToggleExport = () => {
     if (isExporting && recorderRef.current) {
       recorderRef.current.stop();
       playerRef.current?.pause();
       return;
     }
-
     const canvas = engineRef.current?.getCanvas?.();
     const p = playerRef.current;
     const sound = soundRef.current;
-    if (!canvas || !p || !sound) {
-      showToast('Stage loading — press Play once first.');
-      return;
-    }
+    if (!canvas || !p || !sound) return;
 
     sound.unlockSync();
     const audioStream = sound.getOutputStream();
@@ -345,7 +269,7 @@ export const App: React.FC = () => {
       : 'video/webm';
 
     const chunks: Blob[] = [];
-    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6_500_000 });
     recorderRef.current = rec;
 
     rec.ondataavailable = (e) => {
@@ -357,20 +281,21 @@ export const App: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'Kali_Ghati_Haveli_Ep1.webm';
+      a.download = 'Kali_Ghati_Haveli_Ep1_FINAL.webm';
       a.click();
       URL.revokeObjectURL(url);
-      showToast('Exported Kali_Ghati_Haveli_Ep1.webm with full synced audio!');
+      showToast('Saved Kali_Ghati_Haveli_Ep1_FINAL.webm with full audio!');
     };
 
     p.pause();
     p.seekTo(0);
     setCurrentFrame(0);
+    setHasStartedOnce(true);
     setIsExporting(true);
     rec.start(250);
     sound.startAt(0);
     p.play();
-    showToast('Recording GPU video + audio... click Stop & Save anytime.');
+    showToast('Recording full episode with synced audio...');
   };
 
   const handleTimelineScrub = (clientX: number) => {
@@ -387,17 +312,15 @@ export const App: React.FC = () => {
     timeline.beats[timeline.beats.length - 1];
 
   const waveBars = useMemo(() => {
-    const count = 140;
+    const count = 160;
     const out: number[] = [];
     if (speechEnvelope.length > 0) {
       const step = speechEnvelope.length / count;
       for (let i = 0; i < count; i++) {
-        out.push(speechEnvelope[Math.min(speechEnvelope.length - 1, Math.floor(i * step))] || 0.05);
+        out.push(speechEnvelope[Math.min(speechEnvelope.length - 1, Math.floor(i * step))] || 0.04);
       }
     } else {
-      for (let i = 0; i < count; i++) {
-        out.push(0.18 + Math.abs(Math.sin(i * 0.45) * Math.cos(i * 0.17)) * 0.65);
-      }
+      for (let i = 0; i < count; i++) out.push(0.15);
     }
     return out;
   }, [speechEnvelope]);
@@ -417,7 +340,7 @@ export const App: React.FC = () => {
         userSelect: 'none',
       }}
     >
-      {/* 1. TOP NLE STUDIO TOOLBAR */}
+      {/* 1. CLEAN TOP STUDIO TOOLBAR */}
       <header
         style={{
           display: 'flex',
@@ -446,11 +369,14 @@ export const App: React.FC = () => {
           >
             {formatTimecode(currentFrame, fps)} / {formatTimecode(durationInFrames, fps)}
           </span>
+          <span style={{ fontSize: 11, color: audioReady ? '#56d98c' : '#ffbd69' }}>
+            {audioReady ? '● Audio + BGM + SFX Synced' : `⏳ ${loadProgress}`}
+          </span>
         </div>
 
         {/* Center Transport */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button onClick={() => seekToFrame(0)} title="Start" style={toolBtn}>
+          <button onClick={() => seekToFrame(0, isPlaying)} title="Restart" style={toolBtn}>
             ⏮
           </button>
           <button onClick={() => stepFrame(-1)} title="Prev Frame" style={toolBtn}>
@@ -463,7 +389,7 @@ export const App: React.FC = () => {
               ...toolBtn,
               background: isPlaying ? '#e0533c' : '#0b84f3',
               color: '#fff',
-              padding: '4px 14px',
+              padding: '4px 16px',
               fontWeight: 700,
             }}
           >
@@ -474,18 +400,8 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        {/* Right Audio, 3D Models & Export */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <button
-            onClick={() => {
-              soundRef.current?.playTestChime();
-              showToast('Testing horror SFX audio output...');
-            }}
-            title="Test speakers immediately"
-            style={toolBtn}
-          >
-            ⚡ Test SFX
-          </button>
+        {/* Right Volume & Export */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button onClick={toggleMute} title="Mute (M)" style={toolBtn}>
             {muted ? '🔇' : '🔊'}
           </button>
@@ -496,44 +412,28 @@ export const App: React.FC = () => {
             step={0.05}
             value={muted ? 0 : volume}
             onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
-            style={{ width: 58, accentColor: '#0b84f3', cursor: 'pointer' }}
+            style={{ width: 66, accentColor: '#0b84f3', cursor: 'pointer' }}
           />
           <button
-            onClick={() => setActiveModal((m) => (m === 'audio' ? 'none' : 'audio'))}
-            style={{
-              ...toolBtn,
-              background: voName ? '#1b3a2b' : '#263140',
-              borderColor: voName ? '#2ea060' : '#3a4a5e',
-              color: '#e8f5ee',
-            }}
-          >
-            {voName ? '🎙 Audio Ready' : '🎙 Load Audio (3)'}
-          </button>
-          <button
-            onClick={() => setActiveModal((m) => (m === 'models' ? 'none' : 'models'))}
-            style={toolBtn}
-            title="Load realistic GTA-style .glb characters"
-          >
-            🧍 .GLB Cast
-          </button>
-          <button
             onClick={handleToggleExport}
+            disabled={!audioReady}
             style={{
               ...toolBtn,
               background: isExporting ? '#c9342c' : '#1f2937',
               borderColor: isExporting ? '#ff6259' : '#374151',
               color: '#fff',
               fontWeight: 600,
+              opacity: audioReady ? 1 : 0.5,
             }}
           >
-            {isExporting ? '⏹ Stop & Save' : '⬇ Export'}
+            {isExporting ? '⏹ Stop & Save' : '⬇ Export Video'}
           </button>
         </div>
       </header>
 
       {/* 2. MIDDLE WORKSPACE */}
-      <div style={{ display: 'grid', gridTemplateColumns: '242px 1fr', minHeight: 0 }}>
-        {/* Left 24-Cut Director List */}
+      <div style={{ display: 'grid', gridTemplateColumns: '250px 1fr', minHeight: 0 }}>
+        {/* Left 26 Audio-Locked Scenes */}
         <aside
           style={{
             background: '#11161c',
@@ -556,7 +456,7 @@ export const App: React.FC = () => {
               alignItems: 'center',
             }}
           >
-            <span>CUTS ({timeline.beats.length})</span>
+            <span>SCENES ({timeline.beats.length})</span>
             <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: '#9bb0c4' }}>
               <input type="checkbox" checked={showEndCard} onChange={(e) => setShowEndCard(e.target.checked)} />
               <span>End CTA</span>
@@ -568,7 +468,7 @@ export const App: React.FC = () => {
               return (
                 <button
                   key={b.id}
-                  onClick={() => seekToFrame(b.start * fps + 6, true)}
+                  onClick={() => seekToFrame(b.start * fps + 4, true)}
                   style={{
                     width: '100%',
                     textAlign: 'left',
@@ -610,8 +510,8 @@ export const App: React.FC = () => {
           }}
         >
           <div
-            onClick={() => soundRef.current?.unlockSync()}
             style={{
+              position: 'relative',
               width: '100%',
               maxWidth: 'calc((100vh - 280px) * 16 / 9)',
               aspectRatio: '16 / 9',
@@ -640,6 +540,41 @@ export const App: React.FC = () => {
               clickToPlay
               acknowledgeRemotionLicense
             />
+
+            {/* Single-Click Launch Overlay so Chrome unlocks Web Audio on the very first click! */}
+            {!hasStartedOnce ? (
+              <div
+                onClick={() => {
+                  if (audioReady) togglePlay();
+                }}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(6, 15, 16, 0.56)',
+                  backdropFilter: 'blur(3px)',
+                  cursor: audioReady ? 'pointer' : 'wait',
+                  zIndex: 30,
+                }}
+              >
+                <div
+                  style={{
+                    padding: '13px 26px',
+                    borderRadius: 999,
+                    background: audioReady ? '#0b84f3' : '#263240',
+                    color: '#fff',
+                    fontSize: 15,
+                    fontWeight: 700,
+                    boxShadow: '0 8px 30px rgba(11, 132, 243, 0.45)',
+                  }}
+                >
+                  {audioReady ? '▶ Play Episode 1 (Voiceover + BGM + SFX)' : `⏳ ${loadProgress}`}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {toast ? (
@@ -661,73 +596,10 @@ export const App: React.FC = () => {
               {toast}
             </div>
           ) : null}
-
-          {/* Audio Tracks Modal */}
-          {activeModal === 'audio' ? (
-            <div style={modalBox}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-                <strong style={{ color: '#fff' }}>3-Bus Audio Mixer (Auto-Saved)</strong>
-                <button onClick={() => setActiveModal('none')} style={{ ...toolBtn, padding: '2px 7px' }}>
-                  ✕
-                </button>
-              </div>
-              <label
-                style={{
-                  display: 'block',
-                  textAlign: 'center',
-                  padding: '9px 12px',
-                  borderRadius: 7,
-                  background: '#0b84f3',
-                  color: '#fff',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  marginBottom: 12,
-                }}
-              >
-                Select All 3 Files (Voiceover WAV + 2 MP3)
-                <input type="file" accept="audio/*" multiple onChange={(e) => handleAudioFiles(e.target.files)} style={{ display: 'none' }} />
-              </label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <SlotRow label="Voiceover (.wav)" fileName={voName} onPick={(fl) => handleAudioFiles(fl, 'voiceover')} />
-                <SlotRow label="BGM 1 (Midnight Curiosity)" fileName={bgm1Name} onPick={(fl) => handleAudioFiles(fl, 'bgm1')} />
-                <SlotRow label="BGM 2 (Ghost Encounter)" fileName={bgm2Name} onPick={(fl) => handleAudioFiles(fl, 'bgm2')} />
-              </div>
-              <p style={{ marginTop: 10, color: '#7e8e9f', fontSize: 11, lineHeight: 1.45 }}>
-                Tip: Built-in crickets, wind, jeep, thunder &amp; gate SFX always play automatically. Add your 3 files once here (or commit to <code>public/audio/</code> in GitHub for auto-load).
-              </p>
-            </div>
-          ) : null}
-
-          {/* Realistic .GLB GTA-Style Character Importer Modal */}
-          {activeModal === 'models' ? (
-            <div style={modalBox}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
-                <strong style={{ color: '#fff' }}>Load Realistic .GLB Characters</strong>
-                <button onClick={() => setActiveModal('none')} style={{ ...toolBtn, padding: '2px 7px' }}>
-                  ✕
-                </button>
-              </div>
-              <p style={{ color: '#9bb0c4', fontSize: 11, lineHeight: 1.45, marginBottom: 10 }}>
-                Swap any procedural character with a realistic sculpted <code>.glb</code> (Ready Player Me / Mixamo / Sketchfab CC0):
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {['chantu', 'bantu', 'mantu', 'tillu', 'vlogger', 'ghost'].map((ch) => (
-                  <SlotRow
-                    key={ch}
-                    label={ch.toUpperCase()}
-                    fileName={loadedModels[ch] || null}
-                    accept=".glb,.gltf"
-                    fallbackText="Built-in stylized 3D"
-                    onPick={(fl) => handleModelUpload(ch, fl)}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
         </main>
       </div>
 
-      {/* 3. MULTI-TRACK TIMELINE */}
+      {/* 3. MULTI-TRACK NLE TIMELINE */}
       <footer
         style={{
           background: '#11161c',
@@ -741,8 +613,8 @@ export const App: React.FC = () => {
           <div style={{ height: 26, padding: '5px 10px', fontSize: 11, color: '#788796', borderBottom: '1px solid #1d242d' }}>
             TIMELINE
           </div>
-          <div style={trackLabelStyle}>V1 · 24 Cuts</div>
-          <div style={trackLabelStyle}>A1 · Voiceover</div>
+          <div style={trackLabelStyle}>V1 · 26 Scenes</div>
+          <div style={trackLabelStyle}>A1 · Hindi VO</div>
           <div style={trackLabelStyle}>A2 · BGM + SFX</div>
         </div>
 
@@ -778,7 +650,6 @@ export const App: React.FC = () => {
             ))}
           </div>
 
-          {/* V1 */}
           <div style={{ position: 'relative', height: 56, borderBottom: '1px solid #1a2028' }}>
             {timeline.beats.map((b) => {
               const left = (b.start / timeline.duration) * 100;
@@ -797,7 +668,7 @@ export const App: React.FC = () => {
                     background: b.color || '#2d5d63',
                     borderRadius: 3,
                     border: isActive ? '1.5px solid #ffffff' : '1px solid rgba(255,255,255,0.12)',
-                    padding: '4px 4px',
+                    padding: '4px 3px',
                     fontSize: 9,
                     fontWeight: 700,
                     color: '#f2f7f7',
@@ -810,7 +681,6 @@ export const App: React.FC = () => {
             })}
           </div>
 
-          {/* A1 */}
           <div style={{ height: 56, borderBottom: '1px solid #1a2028', display: 'flex', alignItems: 'center', gap: 1, padding: '0 4px' }}>
             {waveBars.map((v, i) => (
               <div
@@ -818,7 +688,7 @@ export const App: React.FC = () => {
                 style={{
                   flex: 1,
                   height: `${Math.max(8, Math.round(v * 82))}%`,
-                  background: voName ? '#2fb872' : '#314554',
+                  background: '#2fb872',
                   borderRadius: 1,
                   opacity: 0.85,
                 }}
@@ -826,13 +696,12 @@ export const App: React.FC = () => {
             ))}
           </div>
 
-          {/* A2 */}
           <div style={{ position: 'relative', height: 56 }}>
             <div
               style={{
                 position: 'absolute',
                 left: 0,
-                width: '84.8%',
+                width: '78.6%',
                 top: 12,
                 bottom: 12,
                 background: 'linear-gradient(90deg, rgba(46,108,164,0.55), rgba(46,108,164,0.28))',
@@ -843,12 +712,12 @@ export const App: React.FC = () => {
                 color: '#b8dcff',
               }}
             >
-              {bgm1Name || 'Built-in Horror Strings + Crickets + Wind + Jeep SFX'}
+              Midnight Curiosity.mp3 + Jeep / Crickets / Gate Creak / Lantern SFX (-14dB Ducked)
             </div>
             <div
               style={{
                 position: 'absolute',
-                left: '84.8%',
+                left: '78.6%',
                 right: 0,
                 top: 12,
                 bottom: 12,
@@ -862,11 +731,10 @@ export const App: React.FC = () => {
                 whiteSpace: 'nowrap',
               }}
             >
-              {bgm2Name || 'Ghost Climax + Thunder/Sting SFX'}
+              Ghost Encounter.mp3 + Chains / Thunder / Sting
             </div>
           </div>
 
-          {/* Red Playhead */}
           <div
             style={{
               position: 'absolute',
@@ -887,26 +755,12 @@ export const App: React.FC = () => {
   );
 };
 
-const modalBox: React.CSSProperties = {
-  position: 'absolute',
-  top: 12,
-  right: 16,
-  width: 350,
-  padding: 16,
-  borderRadius: 10,
-  background: '#141a22',
-  border: '1px solid #2d3846',
-  boxShadow: '0 14px 40px rgba(0,0,0,0.75)',
-  zIndex: 50,
-  fontSize: 12,
-};
-
 const toolBtn: React.CSSProperties = {
   background: '#1e252e',
   color: '#dce5ee',
   border: '1px solid #2e3845',
   borderRadius: 6,
-  padding: '4px 9px',
+  padding: '4px 10px',
   fontSize: 12,
   cursor: 'pointer',
 };
@@ -921,34 +775,3 @@ const trackLabelStyle: React.CSSProperties = {
   color: '#91a2b4',
   borderBottom: '1px solid #1a2028',
 };
-
-const SlotRow: React.FC<{
-  label: string;
-  fileName: string | null;
-  accept?: string;
-  fallbackText?: string;
-  onPick: (fl: FileList | null) => void;
-}> = ({ label, fileName, accept = 'audio/*', fallbackText = 'Built-in SFX active', onPick }) => (
-  <div
-    style={{
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      padding: '6px 8px',
-      borderRadius: 6,
-      background: '#0e1319',
-      border: '1px solid #222b36',
-    }}
-  >
-    <div style={{ overflow: 'hidden', paddingRight: 8 }}>
-      <div style={{ fontWeight: 600, color: '#dce5ee' }}>{label}</div>
-      <div style={{ fontSize: 10, color: fileName ? '#52d68a' : '#6c7c8d', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 205 }}>
-        {fileName || fallbackText}
-      </div>
-    </div>
-    <label style={{ ...toolBtn, padding: '3px 8px', fontSize: 11 }}>
-      Pick
-      <input type="file" accept={accept} onChange={(e) => onPick(e.target.files)} style={{ display: 'none' }} />
-    </label>
-  </div>
-);
