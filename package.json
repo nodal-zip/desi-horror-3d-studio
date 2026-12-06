@@ -1,0 +1,20 @@
+{
+  "name": "desi-horror-3d-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 4173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "render:contact": "node scripts/render_video.mjs --mode=contact",
+    "render:full": "node scripts/render_video.mjs --mode=full"
+  },
+  "dependencies": {
+    "three": "0.169.0"
+  },
+  "devDependencies": {
+    "puppeteer": "^23.6.0",
+    "vite": "^5.4.8"
+  }
+}
