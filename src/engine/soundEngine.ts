@@ -1,14 +1,17 @@
 /**
- * Real-Time 3-Bus Web Audio Horror Sound & Mastering Engine (Laptop-Speaker Optimized)
- * - Unlocks AudioContext synchronously on first user gesture so Chrome NEVER silences audio.
- * - Auto-checks `/audio/voiceover.wav`, `/audio/bgm_suspense.mp3`, `/audio/bgm_climax.mp3` if placed in repo `public/audio/`.
- * - Also saves user-loaded files in IndexedDB so they persist across refreshes.
- * - Built-in rich horror ambience (crickets, cold howling wind, tense D-minor horror strings/drone,
- *   audible Jeep engine, thunder rumbles, iron gate screech, lantern whoosh, heavy boots + chain drag, jumpscare sting)
- *   tuned to 160Hz–4kHz so it sounds crisp and scary even on small laptop speakers!
+ * Broadcast 3-Bus Web Audio Mastering & Horror SFX Engine (v4.0 — Exact 533.09s Sync)
+ * - Auto-plays user's exact uploaded audio files from public/audio/:
+ *   1) Generated Audio December 06, 2026 - 9_54AM.wav (Priority 1, 80Hz HPF + 2.8kHz clarity)
+ *   2) Midnight Curiosity.mp3 (0s -> 419.2s, speech-pocket -4dB @ 2.2kHz, smooth -14dB voice ducking)
+ *   3) Ghost Encounter.mp3 (crossfades smoothly in at 419.2s footsteps cue!)
+ * - Layers pinpoint realistic horror SFX locked to exact Hindi dialogue moments:
+ *   0-110.5s Jeep engine + wet night crickets -> 110.5s Brake & engine stop ->
+ *   132.0s Distant thunder -> 354.5s Heavy iron gate screech -> 388.0s Lantern rattle & snuff ->
+ *   419.2s Heavy footsteps + metallic chain drag + boom -> 440.1s Ghost reveal thunder ->
+ *   462.7s Sprint heartbeat -> 506.0s Heavy breathing behind Chantu + horror lantern sting!
  */
 
-const DB_NAME = 'desi_horror_studio_audio_v2';
+const DB_NAME = 'desi_horror_studio_audio_v3';
 const STORE_NAME = 'audio_files';
 
 function openDB(): Promise<IDBDatabase> {
@@ -69,11 +72,8 @@ export class HorrorSoundEngine {
   private bgm1Gain: GainNode | null = null;
   private bgm2Gain: GainNode | null = null;
 
-  // Continuous horror atmosphere & Jeep nodes
   private windSrc: AudioBufferSourceNode | null = null;
   private windGain: GainNode | null = null;
-  private droneNodes: AudioNode[] = [];
-  private droneGain: GainNode | null = null;
   private jeepSrc: OscillatorNode | null = null;
   private jeepOsc2: OscillatorNode | null = null;
   private jeepGain: GainNode | null = null;
@@ -81,13 +81,10 @@ export class HorrorSoundEngine {
 
   private isPlaying = false;
   private muted = false;
-  private volume = 0.9;
+  private volume = 0.92;
   private triggeredSfx = new Set<string>();
   private lastT = -1;
 
-  /**
-   * Call synchronously inside any click/keydown handler to guarantee Chrome unlocks Web Audio.
-   */
   public unlockSync(): AudioContext {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -96,7 +93,7 @@ export class HorrorSoundEngine {
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
       const limiter = this.ctx.createDynamicsCompressor();
-      limiter.threshold.value = -3;
+      limiter.threshold.value = -2.5;
       limiter.ratio.value = 10;
 
       this.mediaDest = this.ctx.createMediaStreamDestination();
@@ -108,10 +105,6 @@ export class HorrorSoundEngine {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
-  }
-
-  public getState(): string {
-    return this.ctx ? this.ctx.state : 'uninitialized';
   }
 
   public getOutputStream(): MediaStream | null {
@@ -135,43 +128,20 @@ export class HorrorSoundEngine {
 
   public playTestChime() {
     this.unlockSync();
-    this.playSubBoom(0.55);
-    this.playThunderCrack(0.45);
+    this.playSubBoom(0.5);
+    this.playThunderCrack(0.4);
   }
 
   public async decodeTrack(
     slot: 'voiceover' | 'bgm1' | 'bgm2',
     arrayBuffer: ArrayBuffer
-  ): Promise<{ duration: number; envelope?: number[] }> {
+  ): Promise<{ duration: number }> {
     const ctx = this.unlockSync();
     const buf = await ctx.decodeAudioData(arrayBuffer.slice(0));
-    if (slot === 'voiceover') {
-      this.voBuf = buf;
-      const fps = 30;
-      const ch = buf.getChannelData(0);
-      const sr = buf.sampleRate;
-      const totalF = Math.ceil(buf.duration * fps);
-      const hop = sr / fps;
-      const raw: number[] = [];
-      let peak = 0.02;
-      for (let f = 0; f < totalF; f++) {
-        const s0 = Math.floor(f * hop);
-        const s1 = Math.min(ch.length, Math.floor((f + 1) * hop));
-        let sum = 0;
-        for (let i = s0; i < s1; i++) sum += ch[i] * ch[i];
-        const rms = Math.sqrt(sum / Math.max(1, s1 - s0));
-        raw.push(rms);
-        if (rms > peak) peak = rms;
-      }
-      const norm = raw.map((x) => Math.min(1, Number((x / (peak * 0.6)).toFixed(3))));
-      return { duration: buf.duration, envelope: norm };
-    } else if (slot === 'bgm1') {
-      this.bgm1Buf = buf;
-      return { duration: buf.duration };
-    } else {
-      this.bgm2Buf = buf;
-      return { duration: buf.duration };
-    }
+    if (slot === 'voiceover') this.voBuf = buf;
+    else if (slot === 'bgm1') this.bgm1Buf = buf;
+    else this.bgm2Buf = buf;
+    return { duration: buf.duration };
   }
 
   public startAt(timeSec: number) {
@@ -182,19 +152,19 @@ export class HorrorSoundEngine {
     this.triggeredSfx.clear();
     this.lastT = timeSec;
 
-    // 1. Voiceover Track (Priority 1 — loud, crisp)
+    // 1. Voiceover Track (Priority 1 — Broadcast clarity: 80Hz HPF + 2.8kHz presence)
     if (this.voBuf && timeSec < this.voBuf.duration) {
       const src = ctx.createBufferSource();
       src.buffer = this.voBuf;
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = 85;
+      hp.frequency.value = 80;
       const presence = ctx.createBiquadFilter();
       presence.type = 'peaking';
       presence.frequency.value = 2800;
       presence.gain.value = 2.5;
       const g = ctx.createGain();
-      g.gain.value = 1.15;
+      g.gain.value = 1.2;
       src.connect(hp);
       hp.connect(presence);
       presence.connect(g);
@@ -203,7 +173,7 @@ export class HorrorSoundEngine {
       this.voSrc = src;
     }
 
-    // 2. BGM 1 (Midnight Curiosity)
+    // 2. BGM 1 (Midnight Curiosity.mp3) — Speech-pocket EQ dip -4dB @ 2.2kHz
     if (this.bgm1Buf) {
       const src = ctx.createBufferSource();
       src.buffer = this.bgm1Buf;
@@ -214,7 +184,7 @@ export class HorrorSoundEngine {
       eq.Q.value = 1.2;
       eq.gain.value = -4.0;
       const g = ctx.createGain();
-      g.gain.value = this.voBuf ? 0.28 : 0.55;
+      g.gain.value = timeSec < 419.2 ? 0.24 : 0.0001;
       src.connect(eq);
       eq.connect(g);
       g.connect(this.masterGain);
@@ -223,7 +193,7 @@ export class HorrorSoundEngine {
       this.bgm1Gain = g;
     }
 
-    // 3. BGM 2 (Ghost Encounter)
+    // 3. BGM 2 (Ghost Encounter.mp3) — Crossfades smoothly in at 419.2s (heavy footsteps & chains!)
     if (this.bgm2Buf) {
       const src = ctx.createBufferSource();
       src.buffer = this.bgm2Buf;
@@ -234,34 +204,35 @@ export class HorrorSoundEngine {
       eq.Q.value = 1.2;
       eq.gain.value = -4.0;
       const g = ctx.createGain();
-      g.gain.value = 0.0001;
+      g.gain.value = timeSec >= 419.2 ? 0.3 : 0.0001;
       src.connect(eq);
       eq.connect(g);
       g.connect(this.masterGain);
-      src.start(0, timeSec % this.bgm2Buf.duration);
+      const offset = timeSec >= 419.2 ? (timeSec - 419.2) % this.bgm2Buf.duration : 0;
+      src.start(0, offset);
       this.bgm2Src = src;
       this.bgm2Gain = g;
     }
 
-    // 4. Cold Howling Night Forest Wind (Audible 350Hz–1.1kHz bandpass on laptop speakers!)
+    // 4. Subtle Cold Night Wind Ambience
     const noiseLen = ctx.sampleRate * 4;
     const nBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
     const data = nBuf.getChannelData(0);
     let last = 0;
     for (let i = 0; i < noiseLen; i++) {
       const w = Math.random() * 2 - 1;
-      last = (last + 0.06 * w) / 1.06;
-      data[i] = last * 3.8;
+      last = (last + 0.055 * w) / 1.055;
+      data[i] = last * 3.5;
     }
     const wind = ctx.createBufferSource();
     wind.buffer = nBuf;
     wind.loop = true;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 580;
-    bp.Q.value = 1.8;
+    bp.frequency.value = 540;
+    bp.Q.value = 1.7;
     const wg = ctx.createGain();
-    wg.gain.value = this.voBuf ? 0.14 : 0.24;
+    wg.gain.value = 0.09;
     wind.connect(bp);
     bp.connect(wg);
     wg.connect(this.masterGain);
@@ -269,41 +240,17 @@ export class HorrorSoundEngine {
     this.windSrc = wind;
     this.windGain = wg;
 
-    // 5. Eerie D-Minor Horror String/Organ Pad (146Hz + 220Hz + 311Hz dissonant tension — clearly audible on laptops!)
-    const dg = ctx.createGain();
-    dg.gain.value = this.bgm1Buf ? 0.0 : 0.18;
-    const df = ctx.createBiquadFilter();
-    df.type = 'lowpass';
-    df.frequency.value = 780;
-    df.connect(dg);
-    dg.connect(this.masterGain);
-    this.droneGain = dg;
-
-    const freqs = [146.83, 220.0, 293.66, 311.13]; // D3, A3, D4, Eb4 (spooky minor 2nd horror rub!)
-    this.droneNodes = [];
-    freqs.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
-      osc.frequency.value = f;
-      const og = ctx.createGain();
-      og.gain.value = idx === 3 ? 0.12 : 0.22;
-      osc.connect(og);
-      og.connect(df);
-      osc.start();
-      this.droneNodes.push(osc, og);
-    });
-
-    // 6. Audible Vintage Jeep Engine Purr (110Hz + 165Hz harmonics so laptop speakers reproduce it!)
+    // 5. Jeep Engine Hum (active 0.0s -> 110.5s, fades cleanly on engine shutoff!)
     const j1 = ctx.createOscillator();
     const j2 = ctx.createOscillator();
     j1.type = 'sawtooth';
-    j2.type = 'square';
-    j1.frequency.value = 108;
-    j2.frequency.value = 162;
+    j2.type = 'triangle';
+    j1.frequency.value = 104;
+    j2.frequency.value = 156;
     const jf = ctx.createBiquadFilter();
     jf.type = 'bandpass';
-    jf.frequency.value = 240;
-    jf.Q.value = 1.4;
+    jf.frequency.value = 230;
+    jf.Q.value = 1.3;
     const jg = ctx.createGain();
     jg.gain.value = 0.0;
     j1.connect(jf);
@@ -316,10 +263,10 @@ export class HorrorSoundEngine {
     this.jeepOsc2 = j2;
     this.jeepGain = jg;
 
-    // 7. Night Forest Crickets Chirp Loop (3.9kHz — immediate midnight forest realism!)
+    // 6. Midnight Forest Crickets (subtle background realism)
     this.cricketTimer = window.setInterval(() => {
       if (this.isPlaying && !this.muted) this.playCricketChirp();
-    }, 2400);
+    }, 2600);
   }
 
   public stop() {
@@ -340,13 +287,11 @@ export class HorrorSoundEngine {
     stopNode(this.windSrc);
     stopNode(this.jeepSrc);
     stopNode(this.jeepOsc2);
-    this.droneNodes.forEach(stopNode);
-    this.droneNodes = [];
     this.voSrc = this.bgm1Src = this.bgm2Src = this.windSrc = null;
     this.jeepSrc = this.jeepOsc2 = null;
   }
 
-  public syncFrame(t: number, beats: any[], speechAmp: number) {
+  public syncFrame(t: number, _beats: any[], speechAmp: number) {
     if (!this.isPlaying || !this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
@@ -355,37 +300,29 @@ export class HorrorSoundEngine {
     }
     this.lastT = t;
 
-    const findMode = (m: string) => beats.find((b) => b.mode === m);
-    const arrival = findMode('gate_arrival');
-    const gateOpen = findMode('gate_open_enter');
-    const lanternWalk = findMode('compound_walk');
-    const ghostReveal = findMode('ghost_reveal');
-    const scareBeat = findMode('cliffhanger_scare');
-
-    // A. Jeep Engine Purr during Driving Beats
+    // A. Jeep Engine Purr (0.0s -> 109.0s full, smoothly shuts off 109.0s -> 111.5s!)
     let jeepVol = 0.0;
-    if (arrival) {
-      if (t < arrival.start) jeepVol = this.voBuf ? 0.09 : 0.16;
-      else if (t < arrival.start + 4.5) jeepVol = (this.voBuf ? 0.09 : 0.16) * (1 - (t - arrival.start) / 4.5);
-    }
+    if (t < 109.0) jeepVol = 0.075;
+    else if (t < 111.5) jeepVol = 0.075 * (1 - (t - 109.0) / 2.5);
     if (this.jeepGain) this.jeepGain.gain.setTargetAtTime(jeepVol, now, 0.12);
 
-    // B. BGM Crossfade at Ghost Reveal + Sidechain Ducking under Voiceover
-    const switchT = ghostReveal ? ghostReveal.start : 380;
-    const climaxMix = t >= switchT ? Math.min(1, (t - switchT) / 3.0) : 0;
-    const duckFactor = this.voBuf ? (speechAmp > 0.11 ? 0.22 : 0.44) : 0.62;
+    // B. Dynamic BGM Crossfade (Midnight Curiosity -> Ghost Encounter at 419.2s) + Smooth Voice Ducking!
+    const switchT = 419.2;
+    const climaxMix = t >= switchT ? Math.min(1, (t - switchT) / 3.2) : 0;
+
+    // Ducking curve: -14dB under active narration (0.18), swells nicely during dramatic pauses & outro (0.38)!
+    const isSpeaking = speechAmp > 0.1;
+    const isOutro = t >= 515.0;
+    const targetBed = isOutro ? 0.36 : isSpeaking ? 0.17 : 0.34;
 
     if (this.bgm1Gain) {
-      this.bgm1Gain.gain.setTargetAtTime(Math.max(0.0001, (1 - climaxMix) * duckFactor), now, 0.2);
+      this.bgm1Gain.gain.setTargetAtTime(Math.max(0.0001, (1 - climaxMix) * targetBed), now, isSpeaking ? 0.16 : 0.42);
     }
     if (this.bgm2Gain) {
-      this.bgm2Gain.gain.setTargetAtTime(Math.max(0.0001, climaxMix * (duckFactor * 1.18)), now, 0.2);
-    }
-    if (this.droneGain && !this.bgm1Buf) {
-      this.droneGain.gain.setTargetAtTime(climaxMix > 0.1 ? 0.26 : 0.16, now, 0.25);
+      this.bgm2Gain.gain.setTargetAtTime(Math.max(0.0001, climaxMix * (targetBed * 1.15)), now, isSpeaking ? 0.16 : 0.42);
     }
 
-    // C. Pinpoint Horror SFX Events
+    // C. Exact Spoken-Word Locked Horror SFX Cues!
     const triggerOnce = (key: string, targetT: number, fn: () => void) => {
       if (t >= targetT && t < targetT + 0.5 && !this.triggeredSfx.has(key)) {
         this.triggeredSfx.add(key);
@@ -393,34 +330,43 @@ export class HorrorSoundEngine {
       }
     };
 
-    if (arrival) triggerOnce('thunder_arrival', arrival.start + 1.2, () => this.playThunderCrack(0.5));
-    if (gateOpen) triggerOnce('gate_creak', gateOpen.start + 0.35, () => this.playIronGateCreak());
-    if (lanternWalk) {
-      const snuffT = lanternWalk.start + (lanternWalk.end - lanternWalk.start) * 0.52;
-      triggerOnce('lantern_snuff', snuffT, () => this.playLanternSnuff());
+    // 132.0s: Distant thunder rumble when Chantu begins the 100-year Kali Ghati curse
+    triggerOnce('lore_thunder', 132.0, () => this.playThunderCrack(0.36));
+
+    // 354.5s: Heavy rusted iron gate screech ("डरावनी चरमराहट गूंज उठी")
+    triggerOnce('gate_creak', 354.5, () => this.playIronGateCreak());
+
+    // 388.0s: Cursed lantern shakes & snuffs out ("तेज़ी से हिली और बुझ गई")
+    triggerOnce('lantern_snuff', 388.0, () => this.playLanternSnuff());
+
+    // 419.2s: Heavy footsteps + metallic chain dragging + sub boom ("भारी कदमों की आवाज़... ज़ंजीर")
+    triggerOnce('footsteps_boom', 419.2, () => this.playSubBoom(0.5));
+    for (let i = 0; i < 6; i++) {
+      triggerOnce(`heavy_step_${i}`, 420.0 + i * 1.45, () => this.playHeavyFootstep());
     }
-    if (ghostReveal) {
-      triggerOnce('ghost_thunder', ghostReveal.start + 0.2, () => {
-        this.playSubBoom(0.65);
-        this.playThunderCrack(0.55);
-      });
-      for (let i = 0; i < 6; i++) {
-        triggerOnce(`ghost_step_${i}`, ghostReveal.start + 1.4 + i * 1.4, () => this.playHeavyFootstep());
-      }
+    triggerOnce('chain_drag', 425.0, () => this.playChainScrape());
+
+    // 440.1s: Towering Ghost emerges from mist + thunder crack
+    triggerOnce('ghost_reveal_thunder', 440.1, () => {
+      this.playSubBoom(0.62);
+      this.playThunderCrack(0.48);
+    });
+
+    // 463.0s: Panicked sprint footsteps & pounding heartbeat
+    for (let i = 0; i < 8; i++) {
+      triggerOnce(`heartbeat_${i}`, 463.0 + i * 0.65, () => this.playHeartbeat());
     }
-    if (scareBeat) {
-      const stingT = scareBeat.start + (scareBeat.end - scareBeat.start) * 0.55;
-      triggerOnce('cliffhanger_sting', stingT, () => {
-        this.playSubBoom(0.75);
-        this.playHorrorSting();
-      });
-    }
+
+    // 505.8s: Heavy breathing behind Chantu + yellow lantern horror sting!
+    triggerOnce('cliffhanger_sting', 505.8, () => {
+      this.playSubBoom(0.68);
+      this.playHorrorSting();
+    });
   }
 
   private playCricketChirp() {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const baseGain = this.voBuf ? 0.025 : 0.045;
     for (let pulse = 0; pulse < 3; pulse++) {
       const osc = this.ctx.createOscillator();
       osc.type = 'sine';
@@ -428,7 +374,7 @@ export class HorrorSoundEngine {
       const g = this.ctx.createGain();
       const t0 = now + pulse * 0.075;
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(baseGain, t0 + 0.015);
+      g.gain.linearRampToValueAtTime(0.018, t0 + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.055);
       osc.connect(g);
       g.connect(this.masterGain);
@@ -437,7 +383,7 @@ export class HorrorSoundEngine {
     }
   }
 
-  private playThunderCrack(vol = 0.5) {
+  private playThunderCrack(vol = 0.45) {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const len = Math.floor(this.ctx.sampleRate * 2.4);
@@ -451,8 +397,8 @@ export class HorrorSoundEngine {
     src.buffer = buf;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(950, now);
-    lp.frequency.exponentialRampToValueAtTime(160, now + 2.2);
+    lp.frequency.setValueAtTime(920, now);
+    lp.frequency.exponentialRampToValueAtTime(150, now + 2.2);
     const g = this.ctx.createGain();
     g.gain.value = vol;
     src.connect(lp);
@@ -466,32 +412,32 @@ export class HorrorSoundEngine {
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(320, now);
-    osc.frequency.linearRampToValueAtTime(590, now + 0.65);
-    osc.frequency.linearRampToValueAtTime(390, now + 1.4);
-    osc.frequency.linearRampToValueAtTime(480, now + 2.1);
+    osc.frequency.setValueAtTime(300, now);
+    osc.frequency.linearRampToValueAtTime(560, now + 0.7);
+    osc.frequency.linearRampToValueAtTime(370, now + 1.5);
+    osc.frequency.linearRampToValueAtTime(460, now + 2.2);
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 920;
-    bp.Q.value = 6.0;
+    bp.frequency.value = 880;
+    bp.Q.value = 6.2;
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.28, now + 0.25);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.3);
 
     osc.connect(bp);
     bp.connect(g);
     g.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 2.25);
+    osc.stop(now + 2.35);
   }
 
   private playLanternSnuff() {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const len = Math.floor(this.ctx.sampleRate * 0.4);
+    const len = Math.floor(this.ctx.sampleRate * 0.42);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp((-6 * i) / len);
@@ -500,22 +446,45 @@ export class HorrorSoundEngine {
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.setValueAtTime(1400, now);
-    bp.frequency.exponentialRampToValueAtTime(320, now + 0.35);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.36);
     const g = this.ctx.createGain();
-    g.gain.value = 0.42;
+    g.gain.value = 0.36;
     src.connect(bp);
     bp.connect(g);
     g.connect(this.masterGain);
     src.start(now);
   }
 
-  private playSubBoom(gainAmt = 0.6) {
+  private playChainScrape() {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const len = Math.floor(this.ctx.sampleRate * 1.4);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.sin((Math.PI * i) / len) * (0.5 + 0.5 * Math.sin(i * 0.08));
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2400;
+    bp.Q.value = 4.5;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.16;
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+  }
+
+  private playSubBoom(gainAmt = 0.55) {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(155, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 1.0);
+    osc.frequency.setValueAtTime(150, now);
+    osc.frequency.exponentialRampToValueAtTime(46, now + 1.0);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gainAmt, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
@@ -530,15 +499,33 @@ export class HorrorSoundEngine {
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(175, now);
-    osc.frequency.exponentialRampToValueAtTime(58, now + 0.22);
+    osc.frequency.setValueAtTime(168, now);
+    osc.frequency.exponentialRampToValueAtTime(54, now + 0.22);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.32, now);
+    g.gain.setValueAtTime(0.28, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
     osc.connect(g);
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.28);
+  }
+
+  private playHeartbeat() {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    [0, 0.18].forEach((offset, idx) => {
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 110 : 88, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(42, now + offset + 0.14);
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(idx === 0 ? 0.34 : 0.24, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.18);
+    });
   }
 
   private playHorrorSting() {
@@ -551,10 +538,10 @@ export class HorrorSoundEngine {
       osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.85);
       const bp = this.ctx!.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1400;
+      bp.frequency.value = 1350;
       bp.Q.value = 2.5;
       const g = this.ctx!.createGain();
-      g.gain.setValueAtTime(0.2, now);
+      g.gain.setValueAtTime(0.18, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
       osc.connect(bp);
       bp.connect(g);
